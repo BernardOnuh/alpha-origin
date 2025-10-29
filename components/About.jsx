@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { useAccount, useContractRead, useContractWrite, useWaitForTransaction } from 'wagmi';
-import { formatEther } from 'ethers';
+import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi';
+import { formatEther, parseEther } from 'viem';
 import { contractAddress, contractABI } from '../contracts/BatchMintNFT';
 
 const Alert = ({ variant, children }) => (
@@ -24,108 +24,121 @@ const MintModal = () => {
         setMounted(true);
     }, []);
 
-    const { data: maxSupply } = useContractRead({
+    // Read contract data
+    const { data: maxSupply } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'MAX_SUPPLY'
     });
 
-    const { data: totalSupply } = useContractRead({
+    const { data: totalSupply } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'totalSupply'
     });
 
-    const { data: isWhitelisted } = useContractRead({
+    const { data: isWhitelisted } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'whitelist',
-        args: [address]
+        args: address ? [address] : undefined,
+        enabled: !!address
     });
 
-    const { data: isTeamMember } = useContractRead({
+    const { data: isTeamMember } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'team',
-        args: [address]
+        args: address ? [address] : undefined,
+        enabled: !!address
     });
 
-    const { data: whitelistPrice } = useContractRead({
+    const { data: whitelistPrice } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'whitelistPrice'
     });
 
-    const { data: publicPrice } = useContractRead({
+    const { data: publicPrice } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'publicPrice'
     });
 
-    const { data: teamPrice } = useContractRead({
+    const { data: teamPrice } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'teamPrice'
     });
 
-    const { data: whitelistMintEnabled } = useContractRead({
+    const { data: whitelistMintEnabled } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'whitelistMintEnabled'
     });
 
-    const { data: publicMintEnabled } = useContractRead({
+    const { data: publicMintEnabled } = useReadContract({
         address: contractAddress,
         abi: contractABI,
         functionName: 'publicMintEnabled'
     });
 
-    const { data: mintData, write: mint, isLoading: isMinting } = useContractWrite({
-        address: contractAddress,
-        abi: contractABI,
-        functionName: 'mint',
-        onError(error) {
-            if (error.message.includes('insufficient funds')) {
+    // Write contract
+    const { 
+        data: hash, 
+        writeContract, 
+        isPending: isMinting,
+        error: mintError 
+    } = useWriteContract();
+
+    // Wait for transaction
+    const { isLoading: isTransactionPending, isSuccess: isTransactionSuccess } = useWaitForTransactionReceipt({
+        hash,
+    });
+
+    // Handle transaction success
+    useEffect(() => {
+        if (isTransactionSuccess && hash) {
+            setMintSuccess(true);
+            setError('');
+            // You can extract token ID from transaction receipt if needed
+            // For now, we'll just show success message
+        }
+    }, [isTransactionSuccess, hash]);
+
+    // Handle mint errors
+    useEffect(() => {
+        if (mintError) {
+            if (mintError.message.includes('insufficient funds')) {
                 setError('Insufficient funds to complete the transaction');
+            } else if (mintError.message.includes('User rejected')) {
+                setError('Transaction rejected by user');
             } else {
                 setError('Error during minting. Please try again.');
             }
         }
-    });
-
-    const { isLoading: isTransactionPending } = useWaitForTransaction({
-        hash: mintData?.hash,
-        onSuccess(data) {
-            try {
-                const event = data.logs[0];
-                const tokenId = parseInt(event.topics[3], 16);
-                setMintedTokenId(tokenId);
-                setMintSuccess(true);
-                setError('');
-            } catch (err) {
-                console.error('Error extracting token ID:', err);
-                setMintSuccess(true);
-                setError('');
-            }
-        }
-    });
+    }, [mintError]);
 
     const getCurrentPrice = () => {
-        if (isTeamMember) return teamPrice || "0";
-        if (isWhitelisted && whitelistMintEnabled) return whitelistPrice;
-        return publicPrice;
+        if (isTeamMember) return teamPrice || BigInt(0);
+        if (isWhitelisted && whitelistMintEnabled) return whitelistPrice || BigInt(0);
+        return publicPrice || BigInt(0);
     };
 
     const handleMint = async () => {
         setError('');
         setMintSuccess(false);
         setMintedTokenId(null);
-        const price = getCurrentPrice();
-        const value = ((Number(price) * quantity).toString());
         
-        mint({
-            args: [quantity],
-            value: value
+        const price = getCurrentPrice();
+        const totalValue = price * BigInt(quantity);
+        
+        writeContract({
+            address: contractAddress,
+            abi: contractABI,
+            functionName: 'mint',
+            args: [BigInt(quantity)],
+            value: totalValue
         });
     };
 
@@ -178,21 +191,23 @@ const MintModal = () => {
                             {mintSuccess && (
                                 <Alert>
                                     NFT minted successfully! 
-                                    <a 
-                                        href={`https://testnets.opensea.io/assets/base-sepolia/${contractAddress}/${mintedTokenId}`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-blue-500 hover:underline ml-1"
-                                    >
-                                        View on OpenSea
-                                    </a>
+                                    {hash && (
+                                        <a 
+                                            href={`https://sepolia.basescan.org/tx/${hash}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="text-blue-500 hover:underline ml-1"
+                                        >
+                                            View Transaction
+                                        </a>
+                                    )}
                                 </Alert>
                             )}
 
                             <div className="mb-4 text-primary-dark">
                                 <p>Total Minted: <span className="text-primary">{totalSupply?.toString() || '0'}/{maxSupply?.toString() || '0'}</span></p>
                                 <p>Status: <span className="text-primary-light">{getMintStatus()}</span></p>
-                                <p>Price: <span className="text-primary">{formatEther(getCurrentPrice() || '0')} ETH</span></p>
+                                <p>Price: <span className="text-primary">{formatEther(getCurrentPrice())} ETH</span></p>
                             </div>
 
                             <div className="mb-4">

@@ -1,6 +1,5 @@
 import Image from "next/image";
 import localFont from "next/font/local";
-import { ConnectButton } from '@rainbow-me/rainbowkit';
 import NFTMint from "@/components/NFTMint";
 import Header from "@/components/Header";
 import AlphaOrigin from "@/components/index"
